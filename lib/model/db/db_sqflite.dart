@@ -301,6 +301,20 @@ class SqfliteLocalMediaDb implements LocalMediaDb {
     await batch.commit(noResult: true);
   }
 
+  @override
+  Future<void> updateCatalogMetadataBatch(Map<int, CatalogMetadata?> metadataById) async {
+    if (metadataById.isEmpty) return;
+    final batch = _db.batch();
+    for (final entry in metadataById.entries) {
+      final id = entry.key;
+      final metadata = entry.value;
+      batch.delete(dateTakenTable, where: 'id = ?', whereArgs: [id]);
+      batch.delete(metadataTable, where: 'id = ?', whereArgs: [id]);
+      _batchInsertMetadata(batch, metadata);
+    }
+    await batch.commit(noResult: true);
+  }
+
   void _batchInsertMetadata(Batch batch, CatalogMetadata? metadata) {
     if (metadata == null) return;
     if (metadata.dateMillis != 0) {

@@ -56,6 +56,8 @@ abstract class LocalMediaDb {
 
   Future<void> updateCatalogMetadata(int id, CatalogMetadata? metadata);
 
+  Future<void> updateCatalogMetadataBatch(Map<int, CatalogMetadata?> metadataById);
+
   // address
 
   Future<void> clearAddresses();

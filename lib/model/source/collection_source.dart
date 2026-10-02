@@ -16,6 +16,7 @@ import 'package:aves/model/filters/filters.dart';
 import 'package:aves/model/filters/trash.dart';
 import 'package:aves/model/grouping/common.dart';
 import 'package:aves/model/grouping/convert.dart';
+import 'package:aves/model/metadata/catalog.dart';
 import 'package:aves/model/metadata/trash.dart';
 import 'package:aves/model/settings/settings.dart';
 import 'package:aves/model/source/album.dart';
@@ -483,12 +484,12 @@ abstract class CollectionSource with SourceBase, AlbumMixin, CountryMixin, Place
     }
 
     if (dataTypes.contains(EntryDataType.catalog)) {
-      // explicit GC before cataloguing multiple items
-      await deviceService.requestGarbageCollection();
+      final metadataById = <int, CatalogMetadata?>{};
       await Future.forEach(entries, (entry) async {
         await entry.catalog(background: background, force: true, persist: persist);
-        await localMediaDb.updateCatalogMetadata(entry.id, entry.catalogMetadata);
+        metadataById[entry.id] = entry.catalogMetadata;
       });
+      await localMediaDb.updateCatalogMetadataBatch(metadataById);
       onCatalogMetadataChanged();
     }
 

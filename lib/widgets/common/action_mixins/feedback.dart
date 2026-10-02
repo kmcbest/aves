@@ -151,8 +151,8 @@ mixin FeedbackMixin {
         itemCount: itemCount,
         onCancel: onCancel,
         onDone: (processed) async {
-          Navigator.maybeOf(context)?.pop();
           await onDone?.call(processed);
+          Navigator.maybeOf(context)?.pop();
           opCompleter.complete();
         },
       ),
@@ -167,7 +167,7 @@ class const ReportOverlay<T>({
   required final Stream<T> opStream,
   required final int? itemCount,
   required final VoidCallback? onCancel,
-  required final void Function(Set<T> processed) onDone,
+  required final FutureOr<void> Function(Set<T> processed) onDone,
 }) extends StatefulWidget {
   static const routeName = '/dialog/report_overlay';
 
@@ -203,7 +203,7 @@ class _ReportOverlayState<T> extends State<ReportOverlay<T>> with SingleTickerPr
 
     // do not handle completion inside `StreamBuilder`
     // as it could be called multiple times
-    Future<void> onComplete() => _animationController.reverse().then((_) => widget.onDone(processed));
+    Future<void> onComplete() => _animationController.reverse().then((_) async => await widget.onDone(processed));
     opStream.listen(
       processed.add,
       onError: (error) => debugPrint('_showOpReport error=$error'),

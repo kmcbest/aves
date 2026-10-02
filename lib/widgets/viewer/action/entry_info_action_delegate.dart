@@ -197,7 +197,7 @@ class EntryInfoActionDelegate with FeedbackMixin, PermissionAwareMixin, EntryEdi
     final currentTags = targetEntry.tags;
     if (newTags.length == currentTags.length && newTags.every(currentTags.contains)) return;
 
-    await edit(context, targetEntry, () => targetEntry.editTags(newTags));
+    await edit(context, targetEntry, () => targetEntry.editTags(newTags), shouldCheckUndatedItems: false);
   }
 
   Future<void> _removeMetadata(BuildContext context, AvesEntry targetEntry) async {

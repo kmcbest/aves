@@ -592,7 +592,6 @@ class EntrySetActionDelegate with FeedbackMixin, PermissionAwareMixin, SizeAware
       onDone: (processed) async {
         final successOps = processed.where((op) => op.success).toSet();
         final editedOps = successOps.where((op) => !op.skipped).toSet();
-        source.resumeMonitoring();
 
         final editedUris = editedOps.map((op) => op.uri).toSet();
         final editedEntries = todoEntries.where((entry) => editedUris.contains(entry.uri)).toSet();
@@ -600,18 +599,23 @@ class EntrySetActionDelegate with FeedbackMixin, PermissionAwareMixin, SizeAware
         // we need to wait entry refreshing, as some fields like file size
         // may be modified, and are essential for further chained edits
         await source.refreshEntries(editedEntries, dataTypes);
+        source.resumeMonitoring();
 
         // invalidate filters derived from values before edition
         // this invalidation must happen after the source is refreshed,
         // otherwise filter chips may eagerly rebuild in between with the old state
-        if (obsoleteCountryCodes.isNotEmpty) {
-          source.invalidateCountryFilterSummary(countryCodes: obsoleteCountryCodes);
+        if (dataTypes.contains(EntryDataType.address)) {
+          if (obsoleteCountryCodes.isNotEmpty) {
+            source.invalidateCountryFilterSummary(countryCodes: obsoleteCountryCodes);
+          }
+          if (obsoleteStateCodes.isNotEmpty) {
+            source.invalidateStateFilterSummary(stateCodes: obsoleteStateCodes);
+          }
         }
-        if (obsoleteStateCodes.isNotEmpty) {
-          source.invalidateStateFilterSummary(stateCodes: obsoleteStateCodes);
-        }
-        if (obsoleteTags.isNotEmpty) {
-          source.invalidateTagFilterSummary(tags: obsoleteTags);
+        if (dataTypes.contains(EntryDataType.catalog)) {
+          if (obsoleteTags.isNotEmpty) {
+            source.invalidateTagFilterSummary(tags: obsoleteTags);
+          }
         }
 
         if (showResult) {
@@ -808,7 +812,7 @@ class EntrySetActionDelegate with FeedbackMixin, PermissionAwareMixin, SizeAware
     });
     if (entries.isEmpty) return;
 
-    await _edit(context, entries, (entry) => entry.editTags(newTagsByEntry[entry]!));
+    await _edit(context, entries, (entry) => entry.editTags(newTagsByEntry[entry]!), shouldCheckUndatedItems: false);
   }
 
   Future<void> removeTags(BuildContext context, {required Set<AvesEntry> entries, required Set<String> tags}) async {
@@ -818,7 +822,7 @@ class EntrySetActionDelegate with FeedbackMixin, PermissionAwareMixin, SizeAware
       }),
     );
 
-    await _edit(context, entries, (entry) => entry.editTags(newTagsByEntry[entry]!));
+    await _edit(context, entries, (entry) => entry.editTags(newTagsByEntry[entry]!), shouldCheckUndatedItems: false);
   }
 
   Future<void> _removeMetadata(BuildContext context) async {

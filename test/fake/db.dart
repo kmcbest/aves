@@ -59,6 +59,9 @@ class FakeAvesDb extends Fake implements LocalMediaDb {
   @override
   Future<void> updateCatalogMetadata(int id, CatalogMetadata? metadata) => SynchronousFuture(null);
 
+  @override
+  Future<void> updateCatalogMetadataBatch(Map<int, CatalogMetadata?> metadataById) => SynchronousFuture(null);
+
   // address
 
   @override

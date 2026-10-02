@@ -5,6 +5,7 @@ import 'package:aves/convert/convert.dart';
 import 'package:aves/locale/aves_locale.dart';
 import 'package:aves/model/device.dart';
 import 'package:aves/model/entry/entry.dart';
+import 'package:aves/model/entry/extensions/catalog.dart';
 import 'package:aves/model/entry/extensions/props.dart';
 import 'package:aves/model/metadata/date_modifier.dart';
 import 'package:aves/ref/metadata/exif.dart';
@@ -266,9 +267,35 @@ extension ExtraAvesEntryMetadataEdition on AvesEntry {
   // write:
   // - IPTC / keywords, if IPTC exists
   // - XMP / dc:subject
+  // - EXIF & XMP date lock if item is undated (to preserve chronological position)
   Future<Set<EntryDataType>> editTags(Set<String> tags) async {
     final dataTypes = <EntryDataType>{};
     final metadata = <MetadataType, dynamic>{};
+
+    DateTime? dateToLock;
+    if (!isCatalogued) {
+      await catalog(background: false, force: false, persist: true);
+    }
+    if ((catalogMetadata?.dateMillis ?? 0) == 0) {
+      try {
+        final _path = storagePath;
+        if (_path != null) {
+          final file = File(_path);
+          if (await file.exists()) {
+            dateToLock = await file.lastModified();
+          }
+        }
+      } on FileSystemException catch (_) {}
+      dateToLock ??= dateTimeFromMillis(sourceDateTakenMillis) ?? dateTimeFromMillis(dateModifiedMillis ?? 0) ?? DateTime.now();
+    }
+
+    if (isExifEditionSupported && dateToLock != null) {
+      final dateStr = '${dateToLock.year.toString().padLeft(4, '0')}:${dateToLock.month.toString().padLeft(2, '0')}:${dateToLock.day.toString().padLeft(2, '0')} ${dateToLock.hour.toString().padLeft(2, '0')}:${dateToLock.minute.toString().padLeft(2, '0')}:${dateToLock.second.toString().padLeft(2, '0')}';
+      metadata[MetadataType.exif] = {
+        MetadataField.exifDateOriginal.toPlatform!: dateStr,
+        MetadataField.exifDate.toPlatform!: dateStr,
+      };
+    }
 
     if (isIptcEditionSupported) {
       final iptc = await metadataFetchService.getIptc(this);
@@ -280,13 +307,20 @@ extension ExtraAvesEntryMetadataEdition on AvesEntry {
 
     if (isXmpEditionSupported) {
       metadata[MetadataType.xmp] = await _editXmp((descriptions) {
-        return editTagsXmp(descriptions, tags);
+        var modified = editTagsXmp(descriptions, tags);
+        if (dateToLock != null) {
+          modified |= editCreateDateXmp(descriptions, dateToLock);
+        }
+        return modified;
       });
     }
 
     final newFields = await metadataEditService.editMetadata(this, metadata);
     if (newFields.isNotEmpty) {
       dataTypes.add(EntryDataType.catalog);
+      if (dateToLock != null) {
+        dataTypes.add(EntryDataType.basic);
+      }
     }
     return dataTypes;
   }
