@@ -4,7 +4,11 @@ import android.app.Activity
 import android.app.RecoverableSecurityException
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.Paint
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.provider.BaseColumns
@@ -670,6 +674,191 @@ abstract class ImageProvider {
                 Log.w(LOG_TAG, "failed to convert to targetDir=$targetDir entry with sourcePath=$sourcePath pageId=$pageId", e)
             }
             callback.onSuccess(result)
+        }
+    }
+
+    suspend fun stitch(
+        context: Context,
+        exportMimeType: String,
+        targetDir: String,
+        entries: List<AvesEntry>,
+        quality: Int,
+        direction: String,
+        scaleMatching: Boolean,
+        nameConflictStrategy: NameConflictStrategy,
+        callback: ImageOpCallback,
+    ) {
+        if (!supportedExportMimeTypes.contains(exportMimeType)) {
+            callback.onFailure(Exception("unsupported export MIME type=$exportMimeType"))
+            return
+        }
+        if (entries.size < 2) {
+            callback.onFailure(Exception("at least 2 entries required to stitch"))
+            return
+        }
+
+        val result: FieldMap = hashMapOf(
+            "uri" to entries.first().uri.toString(),
+            "success" to false,
+        )
+
+        val targets = ArrayList<FutureTarget<Bitmap>>()
+        var outputBitmap: Bitmap? = null
+        try {
+            val bitmaps = ArrayList<Bitmap>()
+            for (sourceEntry in entries) {
+                val sourceMimeType = sourceEntry.mimeType
+                val sourceUri = sourceEntry.uri
+                val pageId = sourceEntry.pageId
+
+                val target = Glide.with(context.applicationContext)
+                    .asBitmap()
+                    .apply(AvesAppGlideModule.uncachedFullImageOptions)
+                    .load(AvesAppGlideModule.getModel(context, sourceUri, sourceMimeType, pageId, sourceEntry.sizeBytes))
+                    .submit()
+                targets.add(target)
+
+                var bitmap = withContext(Dispatchers.IO) { target.get() }
+
+                val rotationDegrees = sourceEntry.rotationDegrees
+                val needRotationAfterGlide = MimeTypes.needRotationAfterGlide(sourceMimeType, pageId)
+                if (rotationDegrees != 0 && needRotationAfterGlide) {
+                    bitmap = BitmapUtils.applyExifOrientation(context, bitmap, rotationDegrees, sourceEntry.isFlipped)
+                }
+                if (bitmap == null) {
+                    throw Exception("failed to load bitmap for uri=$sourceUri")
+                }
+                bitmaps.add(bitmap)
+            }
+
+            val isVertical = direction == "vertical"
+
+            // Compute canvas dimensions
+            var canvasWidth: Int
+            var canvasHeight: Int
+
+            if (isVertical) {
+                val maxWidth = bitmaps.maxOf { it.width }
+                canvasWidth = maxWidth
+                if (scaleMatching) {
+                    canvasHeight = bitmaps.sumOf {
+                        Math.round(it.height.toDouble() * maxWidth / it.width).toInt()
+                    }
+                } else {
+                    canvasHeight = bitmaps.sumOf { it.height }
+                }
+            } else {
+                val maxHeight = bitmaps.maxOf { it.height }
+                canvasHeight = maxHeight
+                if (scaleMatching) {
+                    canvasWidth = bitmaps.sumOf {
+                        Math.round(it.width.toDouble() * maxHeight / it.height).toInt()
+                    }
+                } else {
+                    canvasWidth = bitmaps.sumOf { it.width }
+                }
+            }
+
+            // Downsample if dimensions are excessively large to prevent OOM (100 Megapixels max)
+            val maxPixels = 100_000_000L
+            val totalPixels = canvasWidth.toLong() * canvasHeight.toLong()
+            if (totalPixels > maxPixels) {
+                val scaleDown = Math.sqrt(maxPixels.toDouble() / totalPixels)
+                canvasWidth = Math.round(canvasWidth * scaleDown).toInt().coerceAtLeast(1)
+                canvasHeight = Math.round(canvasHeight * scaleDown).toInt().coerceAtLeast(1)
+            }
+
+            val outBmp = Bitmap.createBitmap(canvasWidth, canvasHeight, Bitmap.Config.ARGB_8888)
+            outputBitmap = outBmp
+            val canvas = Canvas(outBmp)
+            if (exportMimeType == MimeTypes.JPEG) {
+                canvas.drawColor(Color.WHITE)
+            }
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+            if (isVertical) {
+                var currentY = 0
+                for (b in bitmaps) {
+                    val dstRect = if (scaleMatching) {
+                        val sw = canvasWidth
+                        val sh = Math.round(b.height.toDouble() * canvasWidth / b.width).toInt()
+                        Rect(0, currentY, sw, currentY + sh).also { currentY += sh }
+                    } else {
+                        val left = (canvasWidth - b.width) / 2
+                        Rect(left, currentY, left + b.width, currentY + b.height).also { currentY += b.height }
+                    }
+                    canvas.drawBitmap(b, null, dstRect, paint)
+                }
+            } else {
+                var currentX = 0
+                for (b in bitmaps) {
+                    val dstRect = if (scaleMatching) {
+                        val sh = canvasHeight
+                        val sw = Math.round(b.width.toDouble() * canvasHeight / b.height).toInt()
+                        Rect(currentX, 0, currentX + sw, sh).also { currentX += sw }
+                    } else {
+                        val top = (canvasHeight - b.height) / 2
+                        Rect(currentX, top, currentX + b.width, top + b.height).also { currentX += b.width }
+                    }
+                    canvas.drawBitmap(b, null, dstRect, paint)
+                }
+            }
+
+            val firstEntry = entries.first()
+            val desiredNameWithoutExtension = if (firstEntry.path != null) {
+                val base = File(firstEntry.path).name.substringBeforeLast(".")
+                "${base}_stitched"
+            } else {
+                "${firstEntry.uri.lastPathSegment ?: "image"}_stitched"
+            }
+
+            val resolution = resolveTargetFileNameWithoutExtension(
+                context = context,
+                dir = targetDir,
+                desiredNameWithoutExtension = desiredNameWithoutExtension,
+                mimeType = exportMimeType,
+                defaultExtension = null,
+                conflictStrategy = nameConflictStrategy,
+            )
+            val targetNameWithoutExtension = resolution.nameWithoutExtension
+                ?: throw Exception("failed to resolve target filename")
+
+            val write: (OutputStream) -> Unit = { output ->
+                val format = when (exportMimeType) {
+                    MimeTypes.JPEG -> Bitmap.CompressFormat.JPEG
+                    MimeTypes.PNG -> Bitmap.CompressFormat.PNG
+                    MimeTypes.WEBP -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        if (quality == 100) Bitmap.CompressFormat.WEBP_LOSSLESS else Bitmap.CompressFormat.WEBP_LOSSY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        Bitmap.CompressFormat.WEBP
+                    }
+                    else -> Bitmap.CompressFormat.JPEG
+                }
+                outBmp.compress(format, quality, output)
+            }
+
+            val targetPath = createSingle(
+                context = context,
+                mimeType = exportMimeType,
+                targetDir = targetDir,
+                targetNameWithoutExtension = targetNameWithoutExtension,
+                defaultExtension = null,
+                write = write,
+            )
+
+            val newFields = scanNewPath(context, targetPath, exportMimeType)
+            result["newFields"] = newFields
+            result["success"] = true
+            callback.onSuccess(result)
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "failed to stitch entries", e)
+            callback.onFailure(e)
+        } finally {
+            outputBitmap?.recycle()
+            targets.forEach { target ->
+                Glide.with(context.applicationContext).clear(target)
+            }
         }
     }
 

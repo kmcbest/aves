@@ -25,6 +25,7 @@ enum EntrySetAction {
   move,
   rename,
   convert,
+  stitch,
   copyToClipboard,
   exportGpx,
   toggleFavourite,
@@ -87,6 +88,7 @@ class EntrySetActions {
     .copy,
     .move,
     .rename,
+    .stitch,
     .toggleFavourite,
     null,
     .map,
@@ -105,6 +107,7 @@ class EntrySetActions {
     .move,
     .rename,
     .toggleFavourite,
+    .stitch,
     .convert,
     .copyToClipboard,
     .exportGpx,
@@ -138,6 +141,7 @@ class EntrySetActions {
 
   static const export = <EntrySetAction>[
     .convert,
+    .stitch,
     .copyToClipboard,
     .exportGpx,
   ];

@@ -53,6 +53,7 @@
     "chipActionRename": "重新命名",
     "chipActionCreateAlbum": "建立相簿",
     "entryActionConvert": "轉換",
+    "entryActionStitch": "拼圖",
     "entryActionExport": "匯出",
     "entryActionInfo": "訊息",
     "entryActionRename": "重新命名",
@@ -959,5 +960,14 @@
     "mapHideItemTracks": "隱藏路徑",
     "tileLayoutCalendar": "日曆",
     "collectionActionShowLayoutBar": "顯示版面列",
-    "collectionActionHideLayoutBar": "隱藏版面列"
+    "collectionActionHideLayoutBar": "隱藏版面列",
+    "stitchDirection": "拼接方向",
+    "stitchDirectionVertical": "直向拼接",
+    "stitchDirectionHorizontal": "橫向拼接",
+    "stitchScaleMatching": "等比例縮放對齊",
+    "stitchScaleMatchingSubtitle": "小圖按最大邊等比放大對齊",
+    "stitchOrder": "排序",
+    "stitchReverse": "反轉順序",
+    "stitchSave": "儲存",
+    "stitchSaveTo": "儲存至: {album}"
 }

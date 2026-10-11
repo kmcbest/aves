@@ -117,6 +117,7 @@
   "entryActionCopyToClipboard": "Copy to clipboard",
   "entryActionDelete": "Delete",
   "entryActionConvert": "Convert",
+  "entryActionStitch": "Stitch",
   "entryActionExport": "Export",
   "entryActionInfo": "Info",
   "entryActionRename": "Rename",
@@ -1137,5 +1138,22 @@
   "panoramaEnableSensorControl": "Enable sensor control",
   "panoramaDisableSensorControl": "Disable sensor control",
 
-  "sourceViewerPageTitle": "Source"
+  "sourceViewerPageTitle": "Source",
+
+  "stitchDirection": "Direction",
+  "stitchDirectionVertical": "Vertical",
+  "stitchDirectionHorizontal": "Horizontal",
+  "stitchScaleMatching": "Scale to match",
+  "stitchScaleMatchingSubtitle": "Scale smaller images proportionally to match maximum dimension",
+  "stitchOrder": "Order",
+  "stitchReverse": "Reverse",
+  "stitchSave": "Save",
+  "stitchSaveTo": "Save to: {album}",
+  "@stitchSaveTo": {
+    "placeholders": {
+      "album": {
+        "type": "String"
+      }
+    }
+  }
 }

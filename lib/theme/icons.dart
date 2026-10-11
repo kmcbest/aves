@@ -165,6 +165,7 @@ class AIcons {
   static const slideshow = Symbols.slideshow;
   static const split = Symbols.call_split;
   static const stats = Symbols.donut_small;
+  static const stitch = Symbols.view_agenda;
   static const vaultLock = Symbols.lock;
   static const vaultAdd = Symbols.enhanced_encryption;
   static const vaultConfigure = MdiIcons.shieldLockOutline;

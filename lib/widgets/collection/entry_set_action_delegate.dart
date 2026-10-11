@@ -49,6 +49,7 @@ import 'package:aves/widgets/dialogs/aves_confirmation_dialog.dart';
 import 'package:aves/widgets/dialogs/aves_dialog.dart';
 import 'package:aves/widgets/dialogs/convert_entry_dialog.dart';
 import 'package:aves/widgets/dialogs/entry_editors/rename_entry_set_page.dart';
+import 'package:aves/widgets/dialogs/entry_editors/stitch_page.dart';
 import 'package:aves/widgets/dialogs/filter_editors/create_dynamic_album_dialog.dart';
 import 'package:aves/widgets/dialogs/pick_dialogs/location_pick_page.dart';
 import 'package:aves/widgets/filter_grids/albums_page.dart';
@@ -122,6 +123,7 @@ class EntrySetActionDelegate with FeedbackMixin, PermissionAwareMixin, SizeAware
       case .move:
       case .rename:
       case .convert:
+      case .stitch:
       case .exportGpx:
       case .rotateCCW:
       case .rotateCW:
@@ -178,6 +180,8 @@ class EntrySetActionDelegate with FeedbackMixin, PermissionAwareMixin, SizeAware
       case .rescan:
         return (!isSelecting && hasItems) || (isSelecting && hasSelection);
       // selecting
+      case .stitch:
+        return selectedItemCount >= 2;
       case .share:
       case .delete:
       case .restore:
@@ -255,6 +259,8 @@ class EntrySetActionDelegate with FeedbackMixin, PermissionAwareMixin, SizeAware
         _rename(context);
       case .convert:
         _convert(context);
+      case .stitch:
+        _stitch(context);
       case .copyToClipboard:
         _copyToClipboard(context);
       case .exportGpx:
@@ -466,6 +472,20 @@ class EntrySetActionDelegate with FeedbackMixin, PermissionAwareMixin, SizeAware
         final todoEntries = entries.where((entry) => entry.isMotionPhoto).toSet();
         await _edit(context, todoEntries, (entry) => entry.removeTrailerVideo());
     }
+  }
+
+  Future<void> _stitch(BuildContext context) async {
+    final entries = _getTargetItems(context).where((entry) => entry.isImage).toList();
+    if (entries.length < 2) return;
+
+    await Navigator.maybeOf(context)?.push(
+      MaterialPageRoute(
+        settings: const RouteSettings(name: StitchPage.routeName),
+        builder: (context) => StitchPage(
+          initialEntries: entries,
+        ),
+      ),
+    );
   }
 
   Future<void> _copyToClipboard(BuildContext context) async {

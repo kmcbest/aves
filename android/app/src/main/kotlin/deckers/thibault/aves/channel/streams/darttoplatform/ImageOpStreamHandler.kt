@@ -41,6 +41,7 @@ class ImageOpStreamHandler(private val context: Context, private val arguments: 
             "convert" -> ioScope.launch { safeSuspend(::convert) }
             "move" -> ioScope.launch { safeSuspend(::move) }
             "rename" -> ioScope.launch { safeSuspend(::rename) }
+            "stitch" -> ioScope.launch { safeSuspend(::stitch) }
             else -> endOfStream()
         }
     }
@@ -123,6 +124,49 @@ class ImageOpStreamHandler(private val context: Context, private val arguments: 
             callback = object : ImageOpCallback {
                 override fun onSuccess(fields: FieldMap) = success(fields)
                 override fun onFailure(throwable: Throwable) = error("convert-failure", "failed to convert entries", throwable)
+            },
+        )
+        endOfStream()
+    }
+
+    private suspend fun stitch() {
+        if (arguments !is Map<*, *> || entryMapList.size < 2) {
+            endOfStream()
+            return
+        }
+
+        var destinationDir = arguments["destinationPath"] as String?
+        val mimeType = arguments["mimeType"] as String?
+        val quality = (arguments["quality"] as Number?)?.toInt() ?: 95
+        val direction = arguments["direction"] as String? ?: "vertical"
+        val scaleMatching = arguments["scaleMatching"] as Boolean? ?: true
+        val nameConflictStrategy = NameConflictStrategy.fromKey(arguments["nameConflictStrategy"] as String?) ?: NameConflictStrategy.RENAME
+        if (destinationDir == null || mimeType == null) {
+            error("stitch-args", "missing arguments", null)
+            return
+        }
+
+        val firstEntry = entryMapList.first()
+        val provider = (firstEntry["uri"] as String?)?.toUri()?.let { getProvider(context, it) }
+        if (provider == null) {
+            error("stitch-provider", "failed to find provider for entry=$firstEntry", null)
+            return
+        }
+
+        destinationDir = ensureTrailingSeparator(destinationDir)
+        val entries = entryMapList.map(::AvesEntry)
+        provider.stitch(
+            context = context,
+            exportMimeType = mimeType,
+            targetDir = destinationDir,
+            entries = entries,
+            quality = quality,
+            direction = direction,
+            scaleMatching = scaleMatching,
+            nameConflictStrategy = nameConflictStrategy,
+            callback = object : ImageOpCallback {
+                override fun onSuccess(fields: FieldMap) = success(fields)
+                override fun onFailure(throwable: Throwable) = error("stitch-failure", "failed to stitch entries", throwable)
             },
         )
         endOfStream()

@@ -46,6 +46,7 @@
     "entryActionCopyToClipboard": "复制到剪贴板",
     "entryActionDelete": "删除",
     "entryActionConvert": "转换",
+    "entryActionStitch": "拼图",
     "entryActionExport": "导出",
     "entryActionInfo": "信息",
     "entryActionRename": "重命名",
@@ -740,5 +741,14 @@
     "settingsCalendarTile": "日历",
     "tileLayoutCalendar": "日历",
     "collectionActionShowLayoutBar": "显示布局栏",
-    "collectionActionHideLayoutBar": "隐藏布局栏"
+    "collectionActionHideLayoutBar": "隐藏布局栏",
+    "stitchDirection": "拼接方向",
+    "stitchDirectionVertical": "竖向拼接",
+    "stitchDirectionHorizontal": "横向拼接",
+    "stitchScaleMatching": "等比例缩放对齐",
+    "stitchScaleMatchingSubtitle": "小图按最大边等比放大对齐",
+    "stitchOrder": "排序",
+    "stitchReverse": "反转顺序",
+    "stitchSave": "保存",
+    "stitchSaveTo": "保存至: {album}"
 }

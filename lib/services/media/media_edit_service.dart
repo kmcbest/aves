@@ -34,6 +34,16 @@ abstract class MediaEditService {
     required NameConflictStrategy nameConflictStrategy,
   });
 
+  Stream<ExportOpEvent> stitch(
+    List<AvesEntry> entries, {
+    required String destinationAlbum,
+    required String mimeType,
+    required int quality,
+    required String direction,
+    required bool scaleMatching,
+    required NameConflictStrategy nameConflictStrategy,
+  });
+
   Stream<MoveOpEvent> rename({
     String? opId,
     required Map<AvesEntry, String> entriesToNewName,
@@ -130,6 +140,36 @@ class PlatformMediaEditService implements MediaEditService {
             'height': options.height,
             'writeMetadata': options.writeMetadata,
             'destinationPath': destinationAlbum,
+            'nameConflictStrategy': nameConflictStrategy.toPlatform(),
+          })
+          .where((event) => event is Map)
+          .map((event) => ExportOpEvent.fromMap(event as Map));
+    } on PlatformException catch (e, stack) {
+      reportService.recordError(e, stack);
+      return Stream.error(e);
+    }
+  }
+
+  @override
+  Stream<ExportOpEvent> stitch(
+    List<AvesEntry> entries, {
+    required String destinationAlbum,
+    required String mimeType,
+    required int quality,
+    required String direction,
+    required bool scaleMatching,
+    required NameConflictStrategy nameConflictStrategy,
+  }) {
+    try {
+      return _opStream
+          .receiveBroadcastStream(<String, Object?>{
+            'op': 'stitch',
+            'entries': entries.map((entry) => entry.toPlatformEntryMap()).toList(),
+            'destinationPath': destinationAlbum,
+            'mimeType': mimeType,
+            'quality': quality,
+            'direction': direction,
+            'scaleMatching': scaleMatching,
             'nameConflictStrategy': nameConflictStrategy.toPlatform(),
           })
           .where((event) => event is Map)
