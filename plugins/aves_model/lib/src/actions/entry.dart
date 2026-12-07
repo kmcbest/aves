@@ -1,5 +1,6 @@
 enum EntryAction {
   info,
+  immersiveTagging,
   addShortcut,
   copyToClipboard,
   delete,
@@ -60,6 +61,7 @@ enum EntryAction {
 class EntryActions {
   static const topLevel = <EntryAction>[
     .info,
+    .immersiveTagging,
     .share,
     .edit,
     .rename,

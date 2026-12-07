@@ -7,6 +7,8 @@ import 'package:aves/widgets/common/basic/link_chip.dart';
 import 'package:aves/widgets/common/extensions/build_context.dart';
 import 'package:aves/widgets/common/identity/aves_filter_chip.dart';
 import 'package:aves/widgets/viewer/action/entry_info_action_delegate.dart';
+import 'package:aves/widgets/viewer/controls/notifications.dart';
+import 'package:aves/widgets/viewer/overlay/immersive_tagging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
@@ -210,6 +212,14 @@ class _InfoRowGroupState extends State<InfoRowGroup> {
     void onTagPressed() {
       editableTextState.hideToolbar();
       Clipboard.setData(ClipboardData(text: selectedText));
+      ImmersiveTaggingModeNotifier? immersiveMode;
+      try {
+        immersiveMode = hostContext.read<ImmersiveTaggingModeNotifier?>();
+      } catch (_) {}
+      if (immersiveMode?.value == true) {
+        ImmersiveTagPrefillNotification(entry: entry!, text: selectedText).dispatch(hostContext);
+        return;
+      }
       actionDelegate!.editTags(hostContext, entry!, initialText: selectedText);
     }
 

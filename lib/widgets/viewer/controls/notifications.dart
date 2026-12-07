@@ -168,3 +168,27 @@ class FullImageLoadedNotification extends EquatableNotification {
 
 @immutable
 class PopupMenuOpenedNotification extends EquatableNotification;
+
+@immutable
+class ToggleImmersiveTaggingNotification extends EquatableNotification {
+  final bool enabled;
+
+  @override
+  List<Object?> get props => [enabled];
+
+  const new({required this.enabled});
+}
+
+@immutable
+class ImmersiveTagPrefillNotification extends EquatableNotification {
+  final AvesEntry entry;
+  final String text;
+
+  @override
+  List<Object?> get props => [entry, text];
+
+  const new({
+    required this.entry,
+    required this.text,
+  });
+}

@@ -122,6 +122,8 @@ class EntryActionDelegate with FeedbackMixin, PermissionAwareMixin, SizeAwareMix
         case .info:
         case .share:
           return true;
+        case .immersiveTagging:
+          return canWrite && !settings.useTvLayout && targetEntry.canEditTags;
         case .restore:
           return false;
         case .editDate:
@@ -164,6 +166,8 @@ class EntryActionDelegate with FeedbackMixin, PermissionAwareMixin, SizeAwareMix
       case .convertMotionPhotoToStillImage:
       case .viewMotionPhotoVideo:
         return _metadataActionDelegate.canApply(targetEntry, action);
+      case .immersiveTagging:
+        return _metadataActionDelegate.canApply(targetEntry, EntryAction.editTags);
       case .convert:
       case .rename:
       case .copy:
@@ -195,6 +199,8 @@ class EntryActionDelegate with FeedbackMixin, PermissionAwareMixin, SizeAwareMix
     switch (action) {
       case .info:
         ShowInfoPageNotification().dispatch(context);
+      case .immersiveTagging:
+        const ToggleImmersiveTaggingNotification(enabled: true).dispatch(context);
       case .addShortcut:
         _addShortcut(context, targetEntry);
       case .copyToClipboard:
