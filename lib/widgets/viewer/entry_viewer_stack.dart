@@ -29,6 +29,7 @@ import 'package:aves/widgets/viewer/overlay/bottom/locked.dart';
 import 'package:aves/widgets/viewer/overlay/bottom/panorama.dart';
 import 'package:aves/widgets/viewer/overlay/bottom/slideshow_buttons.dart';
 import 'package:aves/widgets/viewer/overlay/bottom/video/video.dart';
+import 'package:aves/widgets/viewer/overlay/immersive_tagging.dart';
 import 'package:aves/widgets/viewer/overlay/top/top.dart';
 import 'package:aves/widgets/viewer/page_entry_builder.dart';
 import 'package:aves/widgets/viewer/video/conductor.dart';
@@ -68,6 +69,11 @@ class _EntryViewerStackState extends State<EntryViewerStack> with EntryViewContr
   bool _overlayInitialized = false;
   final ValueNotifier<bool> _overlayVisible = ValueNotifier(true);
   final ValueNotifier<bool> _viewLocked = ValueNotifier(false);
+  final ImmersiveTaggingModeNotifier _immersiveTagging = ImmersiveTaggingModeNotifier(false);
+  final ValueNotifier<String?> _immersivePrefillTextNotifier = ValueNotifier(null);
+  final ValueNotifier<EdgeInsets> _immersiveViewportPaddingNotifier = ValueNotifier(EdgeInsets.zero);
+  final GlobalKey<ImmersiveTaggingOverlayState> _immersiveOverlayKey = GlobalKey();
+  final ImmersiveTagSaveQueue _immersiveTagSaveQueue = ImmersiveTagSaveQueue();
   final ValueNotifier<bool> _overlayExpandedNotifier = ValueNotifier(false);
   late AnimationController _verticalPageAnimationController, _overlayAnimationController;
   late CurvedAnimation _overlayButtonScale, _overlayVideoControlScale, _overlayOpacity, _overlayTopOffsetAnimation;
@@ -197,6 +203,10 @@ class _EntryViewerStackState extends State<EntryViewerStack> with EntryViewContr
     _overlayAnimationController.dispose();
     _overlayVisible.dispose();
     _viewLocked.dispose();
+    _immersiveTagging.dispose();
+    _immersivePrefillTextNotifier.dispose();
+    _immersiveViewportPaddingNotifier.dispose();
+    _immersiveTagSaveQueue.dispose();
     _overlayExpandedNotifier.dispose();
     _currentVerticalPage.dispose();
     _horizontalPager.dispose();
@@ -227,8 +237,11 @@ class _EntryViewerStackState extends State<EntryViewerStack> with EntryViewContr
 
         _onPopInvoked();
       },
-      child: ValueListenableProvider<EntryHeroInfo?>.value(
-        value: _heroInfoNotifier,
+      child: MultiProvider(
+        providers: [
+          ValueListenableProvider<EntryHeroInfo?>.value(value: _heroInfoNotifier),
+          Provider<ImmersiveTaggingModeNotifier>.value(value: _immersiveTagging),
+        ],
         child: NotificationListener(
           onNotification: _handleNotification,
           child: LayoutBuilder(
@@ -243,6 +256,7 @@ class _EntryViewerStackState extends State<EntryViewerStack> with EntryViewContr
                     : settings.showOverlayOnOpening
                     ? kAlwaysCompleteAnimation
                     : kAlwaysDismissedAnimation,
+                imageViewportPaddingNotifier: _immersiveViewportPaddingNotifier,
                 verticalPager: _verticalPager,
                 horizontalPager: _horizontalPager,
                 onVerticalPageChanged: _onVerticalPageChanged,
@@ -258,36 +272,44 @@ class _EntryViewerStackState extends State<EntryViewerStack> with EntryViewContr
                   return ValueListenableBuilder<bool>(
                     valueListenable: _viewLocked,
                     builder: (context, locked, child) {
-                      final children = [child!];
-                      if (!pipEnabled) {
-                        if (locked) {
-                          children.addAll([
-                            const Positioned.fill(
-                              child: AbsorbPointer(),
-                            ),
-                            Positioned.fill(
-                              child: GestureDetector(
-                                onTap: () => _overlayVisible.value = !_overlayVisible.value,
-                              ),
-                            ),
-                            _buildViewerLockedBottomOverlay(),
-                          ]);
-                        } else {
-                          // regular overlay
-                          children.addAll(_buildOverlays(availableSize).map(_decorateOverlay));
-                        }
+                      return ValueListenableBuilder<bool>(
+                        valueListenable: _immersiveTagging,
+                        builder: (context, immersiveTagging, child) {
+                          final children = [child!];
+                          if (!pipEnabled) {
+                            if (locked) {
+                              children.addAll([
+                                const Positioned.fill(
+                                  child: AbsorbPointer(),
+                                ),
+                                Positioned.fill(
+                                  child: GestureDetector(
+                                    onTap: () => _overlayVisible.value = !_overlayVisible.value,
+                                  ),
+                                ),
+                                _buildViewerLockedBottomOverlay(),
+                              ]);
+                            } else if (immersiveTagging) {
+                              children.add(_buildImmersiveTaggingOverlay());
+                            } else {
+                              // regular overlay
+                              children.addAll(_buildOverlays(availableSize).map(_decorateOverlay));
+                            }
 
-                        children.addAll([
-                          const TopGestureAreaProtector(),
-                          const SideGestureAreaProtector(),
-                          const BottomGestureAreaProtector(),
-                        ]);
-                      }
+                            children.addAll([
+                              const TopGestureAreaProtector(),
+                              const SideGestureAreaProtector(),
+                              const BottomGestureAreaProtector(),
+                            ]);
+                          }
 
-                      return BackdropGroup(
-                        child: Stack(
-                          children: children,
-                        ),
+                          return BackdropGroup(
+                            child: Stack(
+                              children: children,
+                            ),
+                          );
+                        },
+                        child: child,
                       );
                     },
                     child: viewer,
@@ -402,6 +424,42 @@ class _EntryViewerStackState extends State<EntryViewerStack> with EntryViewContr
       ),
       child: ViewerLockedOverlay(
         animationController: _overlayAnimationController,
+      ),
+    );
+  }
+
+  Widget _buildImmersiveTaggingOverlay() {
+    return ValueListenableBuilder<int>(
+      valueListenable: _currentVerticalPage,
+      builder: (context, page, child) {
+        return Visibility(
+          visible: page == imagePage,
+          maintainState: true,
+          child: child!,
+        );
+      },
+      child: ValueListenableBuilder<AvesEntry?>(
+        valueListenable: entryNotifier,
+        builder: (context, mainEntry, _) {
+          if (mainEntry == null) return const SizedBox.shrink();
+          return ImmersiveTaggingOverlay(
+            key: _immersiveOverlayKey,
+            entries: entries,
+            index: _currentEntryIndex,
+            entry: mainEntry,
+            hasCollection: hasCollection,
+            saveQueue: _immersiveTagSaveQueue,
+            prefillTextNotifier: _immersivePrefillTextNotifier,
+            viewportPaddingNotifier: _immersiveViewportPaddingNotifier,
+            overlayVisibleNotifier: _overlayVisible,
+            onExit: () {
+              _immersiveViewportPaddingNotifier.value = EdgeInsets.zero;
+              _immersiveTagging.value = false;
+            },
+            onRequestNext: () => _goToHorizontalPageByDelta(delta: 1, animate: true),
+            onRequestXmp: () => _goToVerticalPage(infoPage),
+          );
+        },
       ),
     );
   }
@@ -603,6 +661,19 @@ class _EntryViewerStackState extends State<EntryViewerStack> with EntryViewContr
       _overlayVisible.value = notification.visible ?? !_overlayVisible.value;
     } else if (notification is LockViewNotification) {
       _viewLocked.value = notification.locked;
+    } else if (notification is ToggleImmersiveTaggingNotification) {
+      _immersiveTagging.value = notification.enabled;
+      if (!notification.enabled) {
+        _immersiveViewportPaddingNotifier.value = EdgeInsets.zero;
+      } else {
+        unawaited(AvesApp.showSystemUI(true));
+        if (_currentVerticalPage.value != imagePage) {
+          _goToVerticalPage(imagePage);
+        }
+      }
+    } else if (notification is ImmersiveTagPrefillNotification) {
+      _immersivePrefillTextNotifier.value = notification.text;
+      _goToVerticalPage(imagePage);
     } else if (notification is VideoActionNotification) {
       _onVideoAction(
         context: context,
@@ -710,6 +781,13 @@ class _EntryViewerStackState extends State<EntryViewerStack> with EntryViewContr
 
   void _onVerticalPageChanged(int page) {
     _currentVerticalPage.value = page;
+    if (page != imagePage) {
+      if (_immersiveViewportPaddingNotifier.value != EdgeInsets.zero) {
+        _immersiveViewportPaddingNotifier.value = EdgeInsets.zero;
+      }
+    } else if (_immersiveTagging.value) {
+      _immersiveOverlayKey.currentState?.syncViewportPadding();
+    }
     _overrideSnackBarMargin();
     final animate = context.read<Settings>().animate;
     switch (page) {
@@ -850,6 +928,11 @@ class _EntryViewerStackState extends State<EntryViewerStack> with EntryViewContr
     if (_currentVerticalPage.value == infoPage) {
       // back from info to image
       _goToVerticalPage(imagePage);
+    } else if (_immersiveTagging.value) {
+      final consumed = _immersiveOverlayKey.currentState?.handleBackPressed() ?? false;
+      if (!consumed) {
+        _immersiveTagging.value = false;
+      }
     } else {
       if (!_isEntryTracked) _trackEntry();
       _popVisual();

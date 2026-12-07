@@ -25,6 +25,7 @@ import 'package:aves/widgets/viewer/multipage/conductor.dart';
 import 'package:aves/widgets/viewer/video/conductor.dart';
 import 'package:aves_magnifier/aves_magnifier.dart';
 import 'package:aves_model/aves_model.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -35,6 +36,7 @@ class ViewerVerticalPageView extends StatefulWidget {
   final ValueNotifier<AvesEntry?> entryNotifier;
   final ViewerController viewerController;
   final Animation<double> overlayOpacity;
+  final ValueListenable<EdgeInsets>? imageViewportPaddingNotifier;
   final PageController verticalPager, horizontalPager;
   final void Function(int page) onVerticalPageChanged, onHorizontalPageChanged;
   final VoidCallback onImagePageRequested;
@@ -53,6 +55,7 @@ class ViewerVerticalPageView extends StatefulWidget {
     required this.entryNotifier,
     required this.viewerController,
     required this.overlayOpacity,
+    this.imageViewportPaddingNotifier,
     required this.verticalPager,
     required this.horizontalPager,
     required this.onVerticalPageChanged,
@@ -261,6 +264,22 @@ class _ViewerVerticalPageViewState extends State<ViewerVerticalPageView> {
         onPointerSignal: _onPointerSignal,
         child: child,
       );
+
+      final paddingNotifier = widget.imageViewportPaddingNotifier;
+      if (paddingNotifier != null) {
+        child = ValueListenableBuilder<EdgeInsets>(
+          valueListenable: paddingNotifier,
+          builder: (context, padding, child) {
+            return AnimatedPadding(
+              padding: padding,
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOutCubic,
+              child: child,
+            );
+          },
+          child: child,
+        );
+      }
 
       return FocusableActionDetector(
         autofocus: true,
