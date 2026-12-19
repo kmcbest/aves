@@ -402,7 +402,11 @@ class AvesEntry with AvesEntryBase {
     }
   }
 
-  Future<void> applyNewFields(Map newFields, {required bool persist}) async {
+  Future<void> applyNewFields(
+    Map newFields, {
+    required bool persist,
+    bool notifyVisualOnDateModified = true,
+  }) async {
     final oldMimeType = mimeType;
     final oldDateModifiedMillis = this.dateModifiedMillis;
     final oldRotationDegrees = this.rotationDegrees;
@@ -443,7 +447,13 @@ class AvesEntry with AvesEntryBase {
       if (catalogMetadata != null) await localMediaDb.saveCatalogMetadata({catalogMetadata!});
     }
 
-    await _onVisualFieldChanged(oldMimeType, oldDateModifiedMillis, oldRotationDegrees, oldIsFlipped);
+    await _onVisualFieldChanged(
+      oldMimeType,
+      oldDateModifiedMillis,
+      oldRotationDegrees,
+      oldIsFlipped,
+      notifyOnDateModified: notifyVisualOnDateModified,
+    );
     metadataChangeNotifier.notify();
   }
 
@@ -451,6 +461,7 @@ class AvesEntry with AvesEntryBase {
     required bool background,
     required bool persist,
     required Set<EntryDataType> dataTypes,
+    bool notifyVisualOnDateModified = true,
   }) async {
     // clear derived fields
     _bestDate = null;
@@ -463,7 +474,11 @@ class AvesEntry with AvesEntryBase {
 
     final updatedEntry = await mediaFetchService.getEntry(uri, mimeType);
     if (updatedEntry != null) {
-      await applyNewFields(updatedEntry.toDatabaseMap(), persist: persist);
+      await applyNewFields(
+        updatedEntry.toDatabaseMap(),
+        persist: persist,
+        notifyVisualOnDateModified: notifyVisualOnDateModified,
+      );
     }
   }
 
@@ -488,9 +503,11 @@ class AvesEntry with AvesEntryBase {
     String oldMimeType,
     int? oldDateModifiedMillis,
     int oldRotationDegrees,
-    bool oldIsFlipped,
-  ) async {
-    if ((!MimeTypes.refersToSameType(oldMimeType, mimeType) && !MimeTypes.isVideo(oldMimeType)) || oldDateModifiedMillis != dateModifiedMillis || oldRotationDegrees != rotationDegrees || oldIsFlipped != isFlipped) {
+    bool oldIsFlipped, {
+    bool notifyOnDateModified = true,
+  }) async {
+    final dateModifiedChanged = notifyOnDateModified && oldDateModifiedMillis != dateModifiedMillis;
+    if ((!MimeTypes.refersToSameType(oldMimeType, mimeType) && !MimeTypes.isVideo(oldMimeType)) || dateModifiedChanged || oldRotationDegrees != rotationDegrees || oldIsFlipped != isFlipped) {
       EntryCache.evict(uri);
       await mediaFetchService.clearDecoders();
       visualChangeNotifier.notify();

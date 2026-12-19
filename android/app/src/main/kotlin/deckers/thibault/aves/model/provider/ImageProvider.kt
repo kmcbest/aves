@@ -1259,7 +1259,13 @@ abstract class ImageProvider {
                 true
             }
             if (isMimeTypeSupported) {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(editableFile))
+                val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(editableFile)) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val maxDim = maxOf(info.size.width, info.size.height)
+                    val sampleSize = (maxDim / 64).coerceAtLeast(1)
+                    decoder.setTargetSampleSize(sampleSize)
+                }
+                bitmap.recycle()
             }
         }
     }
@@ -1848,6 +1854,22 @@ abstract class ImageProvider {
         callback: ImageOpCallback,
     ) {
         val newFields: FieldMap = hashMapOf()
+        if (mimeType != MimeTypes.MP4 && !modifier.containsKey(TYPE_MP4)) {
+            if (editImageMetadataSinglePass(
+                    context = context,
+                    path = path,
+                    uri = uri,
+                    mimeType = mimeType,
+                    sizeBytes = sizeBytes,
+                    modifier = modifier,
+                    autoCorrectTrailerOffset = autoCorrectTrailerOffset,
+                    callback = callback,
+                )
+            ) {
+                scanPostMetadataEdit(context, path, uri, mimeType, newFields, callback)
+            }
+            return
+        }
         if (modifier.containsKey(TYPE_EXIF)) {
             val fieldsToEdit = HashMap<String, Any?>()
             (modifier[TYPE_EXIF] as Map<*, *>?)?.forEach {
@@ -1969,6 +1991,238 @@ abstract class ImageProvider {
         }
 
         scanPostMetadataEdit(context, path, uri, mimeType, newFields, callback)
+    }
+
+    // Applies Exif, IPTC, and XMP edits in a single local temp-file pipeline
+    // so the source file is only read from and written back to FUSE once.
+    private fun editImageMetadataSinglePass(
+        context: Context,
+        path: String,
+        uri: Uri,
+        mimeType: String,
+        sizeBytes: Long,
+        modifier: FieldMap,
+        autoCorrectTrailerOffset: Boolean,
+        callback: ImageOpCallback,
+    ): Boolean {
+        val exifFieldsToEdit = if (modifier.containsKey(TYPE_EXIF)) {
+            val fields = HashMap<String, Any?>()
+            (modifier[TYPE_EXIF] as Map<*, *>?)?.forEach {
+                val tag = it.key as String?
+                if (tag != null) {
+                    fields[tag] = it.value
+                }
+            }
+            if (fields.isNotEmpty()) {
+                val modifiedDateTag = ExifInterface.TAG_DATETIME
+                if (!fields.containsKey(modifiedDateTag)) {
+                    fields[modifiedDateTag] = ExifInterfaceHelper.DATETIME_FORMAT.format(Date())
+                }
+                fields
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+
+        val hasIptcEdit = modifier.containsKey(TYPE_IPTC)
+        val iptc = if (hasIptcEdit) (modifier[TYPE_IPTC] as List<*>?)?.filterIsInstance<FieldMap>() else null
+
+        val xmpMap = if (modifier.containsKey(TYPE_XMP)) modifier[TYPE_XMP] as Map<*, *>? else null
+        val hasXmpEdit = xmpMap != null
+        val coreXmp = xmpMap?.get("xmp") as String?
+        val extendedXmp = xmpMap?.get("extendedXmp") as String?
+
+        if (exifFieldsToEdit == null && !hasIptcEdit && !hasXmpEdit) {
+            return true
+        }
+
+        if (exifFieldsToEdit != null && !canEditExif(mimeType)) {
+            callback.onFailure(UnsupportedOperationException("unsupported mimeType=$mimeType"))
+            return false
+        }
+        if (hasIptcEdit && !canEditIptc(mimeType)) {
+            callback.onFailure(UnsupportedOperationException("unsupported mimeType=$mimeType"))
+            return false
+        }
+        if (hasXmpEdit && !canEditXmp(mimeType)) {
+            callback.onFailure(UnsupportedOperationException("unsupported mimeType=$mimeType"))
+            return false
+        }
+
+        val originalFileSize = sizeBytes
+        var trailerVideoBytes: ByteArray? = null
+        val trailerVideoSize = MultiPage.getTrailerVideoSize(context, uri, mimeType, originalFileSize)
+        val isTrailerVideoValid = trailerVideoSize != null && MultiPage.getTrailerVideoInfo(context, uri, originalFileSize, trailerVideoSize) != null
+
+        var currentFile: File? = StorageUtils.createTempFile(context)
+        try {
+            if (trailerVideoSize != null && isTrailerVideoValid) {
+                val imageSize = (originalFileSize - trailerVideoSize).toInt()
+                val videoByteSize = trailerVideoSize.toInt()
+                trailerVideoBytes = ByteArray(videoByteSize)
+
+                StorageUtils.openInputStream(context, uri)?.use { input ->
+                    val imageBytes = ByteArray(imageSize)
+                    input.read(imageBytes, 0, imageSize)
+                    input.read(trailerVideoBytes, 0, videoByteSize)
+                    currentFile!!.copyFrom(ByteArrayInputStream(imageBytes), imageBytes.size.toLong())
+                }
+            } else {
+                currentFile!!.copyFrom(StorageUtils.openInputStream(context, uri), originalFileSize)
+            }
+
+            if (exifFieldsToEdit != null) {
+                val exif = ExifInterface(currentFile!!)
+                var setLocation = false
+                exifFieldsToEdit.forEach { kv ->
+                    val tag = kv.key
+                    val value = kv.value
+                    if (value == null) {
+                        exif.setAttribute(tag, null)
+                    } else {
+                        when (tag) {
+                            ExifInterface.TAG_GPS_LATITUDE,
+                            ExifInterface.TAG_GPS_LATITUDE_REF,
+                            ExifInterface.TAG_GPS_LONGITUDE,
+                            ExifInterface.TAG_GPS_LONGITUDE_REF -> {
+                                setLocation = true
+                            }
+
+                            else -> {
+                                if (value is String) {
+                                    exif.setAttribute(tag, value)
+                                } else {
+                                    Log.w(LOG_TAG, "failed to set Exif attribute $tag because value=$value is not a string")
+                                }
+                            }
+                        }
+                    }
+                }
+                if (setLocation) {
+                    val latAbs = (exifFieldsToEdit[ExifInterface.TAG_GPS_LATITUDE] as Number?)?.toDouble()
+                    val latRef = exifFieldsToEdit[ExifInterface.TAG_GPS_LATITUDE_REF] as String?
+                    val lngAbs = (exifFieldsToEdit[ExifInterface.TAG_GPS_LONGITUDE] as Number?)?.toDouble()
+                    val lngRef = exifFieldsToEdit[ExifInterface.TAG_GPS_LONGITUDE_REF] as String?
+                    if (latAbs != null && latRef != null && lngAbs != null && lngRef != null) {
+                        val latitude = if (latRef == ExifInterface.LATITUDE_SOUTH) -latAbs else latAbs
+                        val longitude = if (lngRef == ExifInterface.LONGITUDE_WEST) -lngAbs else lngAbs
+                        exif.setLatLong(latitude, longitude)
+                    } else {
+                        Log.w(LOG_TAG, "failed to set Exif location with latAbs=$latAbs, latRef=$latRef, lngAbs=$lngAbs, lngRef=$lngRef")
+                    }
+                }
+                exif.saveAttributes()
+
+                val editableFileSizeBytes = getFileSize(currentFile!!.path)
+                if (editableFileSizeBytes == 0L) {
+                    callback.onFailure(Exception("editing Exif yielded an empty file"))
+                    return false
+                }
+
+                val editedMimeType = detectMimeType(context, Uri.fromFile(currentFile!!), mimeType, editableFileSizeBytes)
+                if (editedMimeType != mimeType) {
+                    throw Exception("editing Exif changes mimeType=$mimeType -> $editedMimeType for uri=$uri path=$path")
+                }
+
+                // ensure file is decodable after editing (downsampled software check)
+                ensureDecodable(mimeType, currentFile!!)
+            }
+
+            if (hasIptcEdit) {
+                val nextFile = StorageUtils.createTempFile(context)
+                try {
+                    nextFile.outputStream().use { output ->
+                        currentFile!!.inputStream().use { input ->
+                            when {
+                                iptc != null ->
+                                    PixyMetaHelper.setIptc(input, output, iptc)
+
+                                canRemoveMetadata(mimeType) ->
+                                    PixyMetaHelper.removeMetadata(input, output, setOf(TYPE_IPTC))
+
+                                else -> {
+                                    Log.w(LOG_TAG, "setting empty IPTC for mimeType=$mimeType")
+                                    PixyMetaHelper.setIptc(input, output, null)
+                                }
+                            }
+                        }
+                    }
+                    if (getFileSize(nextFile.path) == 0L) {
+                        nextFile.delete()
+                        callback.onFailure(Exception("editing IPTC yielded an empty file"))
+                        return false
+                    }
+                    currentFile!!.delete()
+                    currentFile = nextFile
+                } catch (e: Exception) {
+                    nextFile.delete()
+                    throw e
+                }
+            }
+
+            if (hasXmpEdit) {
+                val nextFile = StorageUtils.createTempFile(context)
+                try {
+                    nextFile.outputStream().use { output ->
+                        currentFile!!.inputStream().use { input ->
+                            if (coreXmp != null) {
+                                if (extendedXmp != null && mimeType != MimeTypes.JPEG) {
+                                    Log.w(LOG_TAG, "extended XMP is not supported by mimeType=$mimeType")
+                                    PixyMetaHelper.setXmp(input, output, coreXmp, null)
+                                } else {
+                                    PixyMetaHelper.setXmp(input, output, coreXmp, extendedXmp)
+                                }
+                            } else if (canRemoveMetadata(mimeType)) {
+                                PixyMetaHelper.removeMetadata(input, output, setOf(TYPE_XMP))
+                            } else {
+                                Log.w(LOG_TAG, "setting empty XMP for mimeType=$mimeType")
+                                PixyMetaHelper.setXmp(input, output, null, null)
+                            }
+                        }
+                    }
+                    if (getFileSize(nextFile.path) == 0L) {
+                        nextFile.delete()
+                        callback.onFailure(Exception("editing XMP yielded an empty file"))
+                        return false
+                    }
+                    currentFile!!.delete()
+                    currentFile = nextFile
+                } catch (e: Exception) {
+                    nextFile.delete()
+                    throw e
+                }
+            }
+
+            if (trailerVideoBytes != null) {
+                currentFile!!.appendBytes(trailerVideoBytes)
+            }
+
+            // write back to FUSE only once
+            currentFile!!.copyTo(outputStream(context, mimeType, uri, path))
+
+            if (autoCorrectTrailerOffset && !checkTrailerOffset(
+                    context = context,
+                    path = path,
+                    uri = uri,
+                    mimeType = mimeType,
+                    sizeBytes = sizeBytes,
+                    trailerOffset = trailerVideoBytes?.size,
+                    editedFile = currentFile!!,
+                    callback = callback,
+                )
+            ) {
+                return false
+            }
+
+            return true
+        } catch (e: Exception) {
+            callback.onFailure(e)
+            return false
+        } finally {
+            currentFile?.delete()
+        }
     }
 
     fun removeTrailerVideo(

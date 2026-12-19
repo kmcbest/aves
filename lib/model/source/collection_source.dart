@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:aves/model/covers.dart';
 import 'package:aves/model/entry/entry.dart';
@@ -472,12 +473,39 @@ abstract class CollectionSource with SourceBase, AlbumMixin, CountryMixin, Place
   Future<Set<String>> refreshUris(Set<String> changedUris, {AnalysisController? analysisController});
 
   Future<void> refreshEntries(Set<AvesEntry> entries, Set<EntryDataType> dataTypes) async {
+    if (entries.isEmpty) return;
+
     const background = false;
     const persist = true;
+    const concurrency = 4;
+    final notifyVisualOnDateModified = dataTypes.contains(EntryDataType.aspectRatio);
 
-    await Future.forEach(entries, (entry) async {
-      await entry.refresh(background: background, persist: persist, dataTypes: dataTypes);
+    if (persist) {
+      await localMediaDb.removeIds(entries.map((entry) => entry.id).toSet(), dataTypes: dataTypes);
+    }
+
+    Future<void> runPool(Future<void> Function(AvesEntry entry) task) async {
+      final iterator = entries.iterator;
+      Future<void> worker() async {
+        while (iterator.moveNext()) {
+          await task(iterator.current);
+        }
+      }
+
+      await Future.wait(List.generate(min(concurrency, entries.length), (_) => worker()));
+    }
+
+    await runPool((entry) async {
+      await entry.refresh(
+        background: background,
+        persist: false,
+        dataTypes: dataTypes,
+        notifyVisualOnDateModified: notifyVisualOnDateModified,
+      );
     });
+    if (persist) {
+      await localMediaDb.insertEntries(entries);
+    }
 
     if (dataTypes.contains(EntryDataType.aspectRatio)) {
       onAspectRatioChanged();
@@ -485,8 +513,8 @@ abstract class CollectionSource with SourceBase, AlbumMixin, CountryMixin, Place
 
     if (dataTypes.contains(EntryDataType.catalog)) {
       final metadataById = <int, CatalogMetadata?>{};
-      await Future.forEach(entries, (entry) async {
-        await entry.catalog(background: background, force: true, persist: persist);
+      await runPool((entry) async {
+        await entry.catalog(background: background, force: true, persist: false);
         metadataById[entry.id] = entry.catalogMetadata;
       });
       await localMediaDb.updateCatalogMetadataBatch(metadataById);
@@ -494,7 +522,7 @@ abstract class CollectionSource with SourceBase, AlbumMixin, CountryMixin, Place
     }
 
     if (dataTypes.contains(EntryDataType.address)) {
-      await Future.forEach(entries, (entry) async {
+      await runPool((entry) async {
         await entry.locate(background: background, force: true, geocoderLocale: settings.avesLocale);
         await localMediaDb.updateAddress(entry.id, entry.addressDetails);
       });
@@ -562,6 +590,8 @@ abstract class CollectionSource with SourceBase, AlbumMixin, CountryMixin, Place
   void pauseMonitoring() => _canRefresh = false;
 
   void resumeMonitoring() => _canRefresh = true;
+
+  void ignoreChangedUris(Set<String> uris) {}
 
   bool get canRefresh => _canRefresh;
 

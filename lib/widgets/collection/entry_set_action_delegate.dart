@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:aves/app_mode.dart';
 import 'package:aves/model/device.dart';
@@ -596,17 +597,33 @@ class EntrySetActionDelegate with FeedbackMixin, PermissionAwareMixin, SizeAware
     final source = context.read<CollectionSource>();
     source.pauseMonitoring();
     var cancelled = false;
+    const concurrency = 4;
+    late final StreamController<ImageOpEvent> opController;
+    var started = false;
+    opController = StreamController<ImageOpEvent>.broadcast(
+      onListen: () {
+        if (started) return;
+        started = true;
+        final iterator = todoEntries.iterator;
+        Future<void> worker() async {
+          while (iterator.moveNext()) {
+            final entry = iterator.current;
+            if (cancelled) {
+              opController.add(ImageOpEvent(success: true, skipped: true, uri: entry.uri));
+            } else {
+              final opDataTypes = await applyOp(entry);
+              dataTypes.addAll(opDataTypes);
+              opController.add(ImageOpEvent(success: opDataTypes.isNotEmpty, skipped: false, uri: entry.uri));
+            }
+          }
+        }
+
+        Future.wait(List.generate(min(concurrency, todoEntries.length), (_) => worker())).whenComplete(opController.close);
+      },
+    );
     await showOpReport<ImageOpEvent>(
       context: context,
-      opStream: Stream.fromIterable(todoEntries).asyncMap((entry) async {
-        if (cancelled) {
-          return ImageOpEvent(success: true, skipped: true, uri: entry.uri);
-        } else {
-          final opDataTypes = await applyOp(entry);
-          dataTypes.addAll(opDataTypes);
-          return ImageOpEvent(success: opDataTypes.isNotEmpty, skipped: false, uri: entry.uri);
-        }
-      }).asBroadcastStream(),
+      opStream: opController.stream,
       itemCount: todoCount,
       onCancel: () => cancelled = true,
       onDone: (processed) async {
@@ -619,6 +636,7 @@ class EntrySetActionDelegate with FeedbackMixin, PermissionAwareMixin, SizeAware
         // we need to wait entry refreshing, as some fields like file size
         // may be modified, and are essential for further chained edits
         await source.refreshEntries(editedEntries, dataTypes);
+        source.ignoreChangedUris(editedUris);
         source.resumeMonitoring();
 
         // invalidate filters derived from values before edition

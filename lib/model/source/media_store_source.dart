@@ -443,6 +443,9 @@ class MediaStoreSource extends CollectionSource {
     return tempUris;
   }
 
+  @override
+  void ignoreChangedUris(Set<String> uris) => _changedUris.removeAll(uris);
+
   void onStoreChanged(String? uri) {
     if (uri != null) _changedUris.add(uri);
     if (_changedUris.isNotEmpty) {
