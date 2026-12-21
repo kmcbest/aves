@@ -1599,9 +1599,20 @@ abstract class ImageProvider {
             }
         }
 
-        if (getFileSize(editableFile.path) == 0L) {
+        val editedFileSize = getFileSize(editableFile.path)
+        if (editedFileSize == 0L) {
             callback.onFailure(Exception("editing XMP yielded an empty file"))
             return false
+        }
+
+        val editedMetadataErrors = getMetadataErrors(context, Uri.fromFile(editableFile), mimeType, editedFileSize)
+        if (editedMetadataErrors.isNotEmpty()) {
+            val sourceMetadataErrors = getMetadataErrors(context, uri, mimeType, originalFileSize)
+            if (editedMetadataErrors.subtract(sourceMetadataErrors).isNotEmpty()) {
+                editableFile.delete()
+                callback.onFailure(Exception("editing XMP yielded new metadata errors"))
+                return false
+            }
         }
 
         try {
@@ -1669,6 +1680,24 @@ abstract class ImageProvider {
                 }
             }
         }
+    }
+
+    fun getMetadataErrors(context: Context, uri: Uri, mimeType: String, sizeBytes: Long): Set<String> {
+        if (MimeTypes.canReadWithMetadataExtractor(mimeType)) {
+            try {
+                Metadata.openSafeInputStream(context, uri, mimeType, sizeBytes)?.use { input ->
+                    val metadata = Helper.safeRead(input, sizeBytes)
+                    return metadata.directories.filter { it.hasErrors() }.map { "${it.name}-${it.errors}" }.toSet()
+                }
+            } catch (ex: Exception) {
+                Log.w(LOG_TAG, "failed to check whether metadata has errors", ex)
+            } catch (ex: NoClassDefFoundError) {
+                Log.w(LOG_TAG, "failed to check whether metadata has errors", ex)
+            } catch (ex: AssertionError) {
+                Log.w(LOG_TAG, "failed to check whether metadata has errors", ex)
+            }
+        }
+        return HashSet()
     }
 
     // A few bytes are sometimes appended when writing to a document output stream.
@@ -2182,10 +2211,20 @@ abstract class ImageProvider {
                             }
                         }
                     }
-                    if (getFileSize(nextFile.path) == 0L) {
+                    val editedXmpFileSize = getFileSize(nextFile.path)
+                    if (editedXmpFileSize == 0L) {
                         nextFile.delete()
                         callback.onFailure(Exception("editing XMP yielded an empty file"))
                         return false
+                    }
+                    val editedMetadataErrors = getMetadataErrors(context, Uri.fromFile(nextFile), mimeType, editedXmpFileSize)
+                    if (editedMetadataErrors.isNotEmpty()) {
+                        val sourceMetadataErrors = getMetadataErrors(context, uri, mimeType, originalFileSize)
+                        if (editedMetadataErrors.subtract(sourceMetadataErrors).isNotEmpty()) {
+                            nextFile.delete()
+                            callback.onFailure(Exception("editing XMP yielded new metadata errors"))
+                            return false
+                        }
                     }
                     currentFile!!.delete()
                     currentFile = nextFile
@@ -2366,6 +2405,8 @@ abstract class ImageProvider {
 
         private const val LENGTH_UNIT_PERCENT = "percent"
 
+        private val VALIDITY_CHECK_PROJECTION = arrayOf(BaseColumns._ID)
+
         val supportedExportMimeTypes = listOf(MimeTypes.BMP, MimeTypes.JPEG, MimeTypes.PNG, MimeTypes.WEBP)
 
         // used when skipping a move/creation op because the target file already exists
@@ -2378,15 +2419,11 @@ abstract class ImageProvider {
             if (!uri.isContentScheme) return false
 
             var found = false
-            val projection = arrayOf(BaseColumns._ID)
             try {
-                val cursor = context.contentResolver.query(uri, projection, null, null, null)
-                if (cursor != null) {
-                    while (cursor.moveToNext()) {
-                        found = true
-                    }
-                    cursor.close()
-                }
+                val cursor = context.contentResolver.query(uri, VALIDITY_CHECK_PROJECTION, null, null, null)
+                // make sure there is a single row and that it is readable
+                found = cursor != null && cursor.count == 1 && cursor.moveToFirst()
+                cursor?.close()
             } catch (e: Exception) {
                 Log.e(LOG_TAG, "failed to query content at uri=$uri", e)
             }

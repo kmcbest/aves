@@ -55,6 +55,10 @@ class AvesEntry with AvesEntryBase {
 
   final AChangeNotifier metadataChangeNotifier = .new(), addressChangeNotifier = .new();
 
+  bool _disposed = false;
+
+  bool get isDisposed => _disposed;
+
   new({
     required int? id,
     required this.uri,
@@ -193,6 +197,8 @@ class AvesEntry with AvesEntryBase {
   }
 
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     if (kFlutterMemoryAllocationsEnabled) {
       LeakTracking.dispatchObjectDisposed(object: this);
     }
@@ -454,7 +460,9 @@ class AvesEntry with AvesEntryBase {
       oldIsFlipped,
       notifyOnDateModified: notifyVisualOnDateModified,
     );
-    metadataChangeNotifier.notify();
+    if (!isDisposed) {
+      metadataChangeNotifier.notify();
+    }
   }
 
   Future<void> refresh({
@@ -510,7 +518,9 @@ class AvesEntry with AvesEntryBase {
     if ((!MimeTypes.refersToSameType(oldMimeType, mimeType) && !MimeTypes.isVideo(oldMimeType)) || dateModifiedChanged || oldRotationDegrees != rotationDegrees || oldIsFlipped != isFlipped) {
       EntryCache.evict(uri);
       await mediaFetchService.clearDecoders();
-      visualChangeNotifier.notify();
+      if (!isDisposed) {
+        visualChangeNotifier.notify();
+      }
     }
   }
 }

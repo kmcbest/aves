@@ -196,6 +196,7 @@
     "newAlbumDialogStorageLabel": "儲存空間:",
     "renameAlbumDialogLabel": "新名稱",
     "renameAlbumDialogLabelAlreadyExistsHelper": "目錄已存在",
+    "renameTagDialogLabelAlreadyExistsHelper": "標籤已存在",
     "renameEntrySetPageTitle": "重新命名",
     "renameEntrySetPagePatternFieldLabel": "命名樣式",
     "renameEntrySetPageInsertTooltip": "插入欄位",

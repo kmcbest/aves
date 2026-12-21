@@ -192,6 +192,7 @@
     "newAlbumDialogStorageLabel": "存储：",
     "renameAlbumDialogLabel": "新名称",
     "renameAlbumDialogLabelAlreadyExistsHelper": "目录已存在",
+    "renameTagDialogLabelAlreadyExistsHelper": "标签已存在",
     "renameEntrySetPageTitle": "重命名",
     "renameEntrySetPagePatternFieldLabel": "命名模式",
     "renameEntrySetPageInsertTooltip": "插入字段",

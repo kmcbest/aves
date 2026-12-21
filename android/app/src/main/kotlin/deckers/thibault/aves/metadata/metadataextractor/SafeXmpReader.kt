@@ -172,14 +172,26 @@ class SafeXmpReader : XmpReader() {
         // arbitrary size to detect extended XMP that may yield an OOM
         const val SEGMENT_TYPE_SIZE_DANGER_THRESHOLD = 3 * (1 shl 20) // MiB
 
-        // tighter node limits for faster loading
-        val PARSE_OPTIONS: ParseOptions = ParseOptions().setXMPNodesToLimit(
-            mapOf(
-                "crs:Dabs" to 20,
-                "photoshop:DocumentAncestors" to 200,
-                "xmpMM:History" to 200,
-            )
+        // these nodes can be found in large numbers, which makes parsing slower and use more heap,
+        // e.g. a small JPEG with many dabs in many masks can make `XMPMetaParser` use over 100 MB of memory
+        private val RISKY_NODES = setOf(
+            "crs:CircularGradientBasedCorrections",
+            "crs:GradientBasedCorrections",
+            "crs:Look",
+            "crs:MaskGroupBasedCorrections",
+            "crs:PaintBasedCorrections",
+            "crs:RetouchAreas",
+            "crs:CorrectionMasks",
+            "crs:CorrectionRangeMask",
+            "crs:Dabs",
+            "crs:Gesture",
+            "crs:Masks",
+            "photoshop:DocumentAncestors",
+            "xmpMM:History",
         )
+
+        // tighter node limits for faster loading and OOM prevention
+        val PARSE_OPTIONS: ParseOptions = ParseOptions().setXMPNodesToLimit(RISKY_NODES.associateWith { 20 })
 
         private const val XMP_JPEG_PREAMBLE = "http://ns.adobe.com/xap/1.0/\u0000"
         private const val XMP_EXTENSION_JPEG_PREAMBLE = "http://ns.adobe.com/xmp/extension/\u0000"

@@ -103,7 +103,15 @@ class ActivityResultStreamHandler(private val activity: Activity, arguments: Any
         }
 
         try {
-            val granted = MediaStorePermissions.requestFileAccess(activity, uris, mimeTypes)
+            var granted = true
+            // process URIs by chunk to avoid large inter-process transactions
+            uris.zip(mimeTypes).chunked(1000).forEach { chunk ->
+                granted = granted and MediaStorePermissions.requestFileAccess(
+                    activity,
+                    chunk.map { it.first },
+                    chunk.map { it.second },
+                )
+            }
             success(granted)
             endOfStream()
         } catch (e: Exception) {
