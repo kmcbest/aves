@@ -23,7 +23,6 @@ import 'package:aves/utils/xmp_utils.dart';
 import 'package:aves/widgets/common/action_mixins/feedback.dart';
 import 'package:aves/widgets/common/action_mixins/permission_aware.dart';
 import 'package:aves/widgets/common/extensions/build_context.dart';
-import 'package:aves/widgets/common/extensions/media_query.dart';
 import 'package:aves/widgets/viewer/info/metadata/metadata_dir.dart';
 import 'package:aves_model/aves_model.dart';
 import 'package:flutter/foundation.dart';
@@ -100,7 +99,12 @@ class ImmersiveTagSaveQueue extends ChangeNotifier with FeedbackMixin, Permissio
     _processing = true;
     notifyListeners();
 
+    // Yield briefly so horizontal page transition, keyboard dismissal, and next-image decoding
+    // complete smoothly before heavy native EXIF/IPTC/XMP file I/O starts.
+    await Future.delayed(const Duration(milliseconds: 380));
+
     final pausedSources = <CollectionSource>{};
+    final savedUrisBySource = <CollectionSource, Set<String>>{};
     try {
       while (_queue.isNotEmpty) {
         final job = _queue.removeFirst();
@@ -127,14 +131,16 @@ class ImmersiveTagSaveQueue extends ChangeNotifier with FeedbackMixin, Permissio
           final success = dataTypes.isNotEmpty;
           if (success) {
             if (job.isMainMode && source != null) {
+              savedUrisBySource.putIfAbsent(source, () => <String>{}).add(entry.uri);
               await source.refreshEntries({entry}, dataTypes);
+              source.ignoreChangedUris({entry.uri});
               if (obsoleteTags.isNotEmpty) {
                 source.invalidateTagFilterSummary(tags: obsoleteTags);
               }
             } else {
               const background = false;
               const persist = false;
-              await entry.refresh(background: background, persist: persist, dataTypes: dataTypes);
+              await entry.refresh(background: background, persist: persist, dataTypes: dataTypes, notifyVisualOnDateModified: false);
               await entry.catalog(background: background, force: dataTypes.contains(EntryDataType.catalog), persist: persist);
               await entry.locate(
                 background: background,
@@ -156,6 +162,10 @@ class ImmersiveTagSaveQueue extends ChangeNotifier with FeedbackMixin, Permissio
       }
     } finally {
       for (final source in pausedSources) {
+        final savedUris = savedUrisBySource[source];
+        if (savedUris != null && savedUris.isNotEmpty) {
+          source.ignoreChangedUris(savedUris);
+        }
         source.resumeMonitoring();
       }
       _processing = false;
@@ -224,6 +234,17 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
   bool _fitImageToWindow = false;
   bool _isPeeking = false;
   bool _committedCurrentEntry = false;
+  bool _isPageTransitioning = false;
+  Timer? _transitionTimer;
+
+  // Cached ThemeData to avoid running ColorScheme.fromSeed() on every frame
+  Color? _cachedSeedColor;
+  Brightness? _cachedTargetBrightness;
+  ThemeData? _cachedOverlayTheme;
+
+  // Cached row-fitting count to avoid creating TextPainters on every build
+  Object? _cachedFittingKey;
+  int? _cachedFittingCount;
 
   static const List<double> _opacityPresets = [0.15, 0.30, 0.50, 0.70, 0.85];
   static const double _minPoolHeight = 60;
@@ -260,11 +281,22 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
         _commitEntry(oldWidget.entry);
       }
       _loadEntry(widget.entry);
+      _startPageTransitionSuspendBlur();
     }
+  }
+
+  void _startPageTransitionSuspendBlur() {
+    _transitionTimer?.cancel();
+    _isPageTransitioning = true;
+    _transitionTimer = Timer(const Duration(milliseconds: 320), () {
+      if (!mounted) return;
+      setState(() => _isPageTransitioning = false);
+    });
   }
 
   @override
   void dispose() {
+    _transitionTimer?.cancel();
     widget.prefillTextNotifier.removeListener(_onPrefillText);
     widget.viewportPaddingNotifier.value = EdgeInsets.zero;
     final source = context.read<CollectionSource?>();
@@ -469,6 +501,7 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
       showFeedback(context, FeedbackType.info, context.l10n.immersiveTaggingDoneFeedback);
       widget.onExit();
     } else {
+      _startPageTransitionSuspendBlur();
       widget.onRequestNext();
     }
   }
@@ -582,11 +615,33 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
     return list;
   }
 
+  ThemeData _getOverlayTheme(ThemeData baseTheme, _ImmersivePalette palette, bool isLightCanvas) {
+    final targetBrightness = isLightCanvas ? Brightness.light : Brightness.dark;
+    final seedColor = baseTheme.colorScheme.primary;
+    if (_cachedOverlayTheme != null && _cachedSeedColor == seedColor && _cachedTargetBrightness == targetBrightness) {
+      return _cachedOverlayTheme!;
+    }
+    final colorScheme = ColorScheme.fromSeed(
+      seedColor: seedColor,
+      brightness: targetBrightness,
+    );
+    final theme = baseTheme.copyWith(
+      brightness: targetBrightness,
+      colorScheme: colorScheme,
+      iconTheme: IconThemeData(color: palette.fgPrimary),
+      textTheme: (isLightCanvas ? ThemeData.light() : ThemeData.dark()).textTheme,
+    );
+    _cachedSeedColor = seedColor;
+    _cachedTargetBrightness = targetBrightness;
+    _cachedOverlayTheme = theme;
+    return theme;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final mq = MediaQuery.of(context);
-    final bottomInset = mq.viewInsets.bottom;
-    final bottomSafe = max(mq.effectiveBottomPadding, mq.systemGestureInsets.bottom);
+    final viewPadding = MediaQuery.viewPaddingOf(context);
+    final systemGestureBottom = MediaQuery.systemGestureInsetsOf(context).bottom;
+    final bottomSafe = max(viewPadding.bottom, systemGestureBottom);
 
     _scheduleViewportPaddingSync();
 
@@ -600,18 +655,7 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
         // and black (overlayVisible=false) when tapping the image.
         final isLightCanvas = baseTheme.brightness == Brightness.light && overlayVisible;
         final palette = isLightCanvas ? _ImmersivePalette.light : _ImmersivePalette.dark;
-
-        final targetBrightness = isLightCanvas ? Brightness.light : Brightness.dark;
-        final colorScheme = ColorScheme.fromSeed(
-          seedColor: baseTheme.colorScheme.primary,
-          brightness: targetBrightness,
-        );
-        final overlayTheme = baseTheme.copyWith(
-          brightness: targetBrightness,
-          colorScheme: colorScheme,
-          iconTheme: IconThemeData(color: palette.fgPrimary),
-          textTheme: (isLightCanvas ? ThemeData.light() : ThemeData.dark()).textTheme,
-        );
+        final overlayTheme = _getOverlayTheme(baseTheme, palette, isLightCanvas);
 
         // Stack with ONLY top bar and bottom dock: the middle area has no widget,
         // so 100% of pan, zoom, horizontal swipe, and swipe-up XMP gestures pass through to the viewer!
@@ -644,15 +688,22 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
                 child: AnimatedOpacity(
                   opacity: _isPeeking ? 0.04 : 1.0,
                   duration: const Duration(milliseconds: 110),
-                  child: Padding(
-                    key: _bottomDockKey,
-                    padding: EdgeInsets.only(bottom: bottomInset > 0 ? bottomInset : 0),
-                    child: _buildBottomDock(
-                      context,
-                      palette: palette,
-                      bottomSafe: bottomInset > 0 ? 4 : bottomSafe,
-                      keyboardOpen: bottomInset > 0,
-                    ),
+                  child: Builder(
+                    builder: (context) {
+                      final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+                      return Padding(
+                        key: _bottomDockKey,
+                        padding: EdgeInsets.only(bottom: bottomInset > 0 ? bottomInset : 0),
+                        child: RepaintBoundary(
+                          child: _buildBottomDock(
+                            context,
+                            palette: palette,
+                            bottomSafe: bottomInset > 0 ? 4 : bottomSafe,
+                            keyboardOpen: bottomInset > 0,
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),
@@ -974,8 +1025,10 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
     final theme = Theme.of(context);
     final effectivePoolHeight = keyboardOpen ? min(_dockPoolHeight, 108.0) : _dockPoolHeight;
     final opacityPct = (_dockOpacity * 100).round();
-    // Only apply backdrop blur at higher opacities so <= 30% stays crystal clear
-    final blurSigma = settings.enableBlurEffect
+    // Only apply backdrop blur at higher opacities so <= 30% stays crystal clear,
+    // and suspend blur briefly during horizontal page transitions / keyboard animation
+    // to keep 120Hz scrolling smooth.
+    final blurSigma = (settings.enableBlurEffect && !_isPageTransitioning && !keyboardOpen)
         ? (_dockOpacity < 0.45 ? 0.0 : (_dockOpacity < 0.65 ? 5.0 : 10.0))
         : 0.0;
 
@@ -1241,12 +1294,11 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
 
     return ClipRRect(
       borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-      child: blurSigma > 0
-          ? BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-              child: dockContent,
-            )
-          : dockContent,
+      child: BackdropFilter(
+        enabled: blurSigma > 0,
+        filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+        child: dockContent,
+      ),
     );
   }
 
@@ -1311,6 +1363,19 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
     if (filters.isEmpty || maxWidth <= 0) return 0;
     final textDirection = Directionality.of(context);
     final textScaler = MediaQuery.textScalerOf(context);
+    final cacheKey = (
+      filters.length,
+      filters.first.key,
+      filters.last.key,
+      maxWidth.round(),
+      maxRows,
+      _tagSize,
+      textDirection,
+      textScaler,
+    );
+    if (_cachedFittingKey == cacheKey && _cachedFittingCount != null) {
+      return _cachedFittingCount!;
+    }
     final textStyle = TextStyle(
       fontSize: _tagSize.poolFontSize,
       fontWeight: FontWeight.w500,
@@ -1342,7 +1407,10 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
       }
       count++;
     }
-    return max(1, count);
+    final result = max(1, count);
+    _cachedFittingKey = cacheKey;
+    _cachedFittingCount = result;
+    return result;
   }
 
   Widget _buildTagWrap(List<CollectionFilter> filters, _ImmersivePalette palette) {
