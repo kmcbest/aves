@@ -28,6 +28,7 @@ class AIcons {
   static const error = Symbols.error;
   static const explorer = Symbols.account_tree;
   static const folder = Symbols.folder;
+  static const merge = Symbols.merge_type;
   static const github = MdiIcons.github; // ignore: deprecated_member_use
   static const help = Symbols.help;
   static const height = Symbols.fit_page_height;

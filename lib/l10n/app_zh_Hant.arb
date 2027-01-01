@@ -970,5 +970,17 @@
     "stitchOrder": "排序",
     "stitchReverse": "反轉順序",
     "stitchSave": "儲存",
-    "stitchSaveTo": "儲存至: {album}"
+    "stitchSaveTo": "儲存至: {album}",
+    "mergeTagsActionLabel": "合併",
+    "mergeTagsTooltip": "合併標籤",
+    "mergeTagsDialogTitle": "合併 {count} 個標籤",
+    "mergeTagsDialogMessage": "選擇要保留的標籤，或輸入一個新的統一標籤名。",
+    "mergeTagsDialogRecommendedHelper": "推薦保留 · 需修改圖片最少",
+    "mergeTagsDialogCustomOption": "使用新標籤名…",
+    "mergeTagsDialogCustomFieldLabel": "新標籤名",
+    "mergeTagsDialogExistingTargetHelper": "將同時併入已有標籤（{count} 項）",
+    "mergeTagsDialogImpactSummary": "{count, plural, =0{無需修改任何圖片} other{預計修改 {count} 張圖片}}",
+    "mergeTagsDialogApplyToCurrent": "同時為目前圖片打上目標標籤",
+    "mergeTagsSelectionHint": "點選 2 個以上標籤進行合併",
+    "mergeTagsSelectedCount": "{count, plural, =1{已選 1 項，再選 1 個即可合併} other{已選 {count} 個標籤待合併}}"
 }

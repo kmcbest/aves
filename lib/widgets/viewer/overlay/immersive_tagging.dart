@@ -23,6 +23,7 @@ import 'package:aves/utils/xmp_utils.dart';
 import 'package:aves/widgets/common/action_mixins/feedback.dart';
 import 'package:aves/widgets/common/action_mixins/permission_aware.dart';
 import 'package:aves/widgets/common/extensions/build_context.dart';
+import 'package:aves/widgets/dialogs/filter_editors/merge_tags_dialog.dart';
 import 'package:aves/widgets/viewer/info/metadata/metadata_dir.dart';
 import 'package:aves_model/aves_model.dart';
 import 'package:flutter/foundation.dart';
@@ -224,6 +225,8 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
   final List<CollectionFilter> _userAddedFilters = [];
   List<CollectionFilter> _lastAddedFilters = [];
   List<CollectionFilter> _topTags = [];
+  bool _mergeMode = false;
+  final Set<String> _selectedMergeTags = {};
 
   double _dockPoolHeight = 160;
   double _dockOpacity = 0.50;
@@ -459,6 +462,10 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
   /// Called by EntryViewerStack on system back press.
   /// Returns true if handled internally (keyboard/overlay dismissed), false if ready to exit Immersive Mode.
   bool handleBackPressed() {
+    if (_mergeMode) {
+      _exitMergeMode();
+      return true;
+    }
     if (_showDcDescriptionOverlay) {
       setState(() => _showDcDescriptionOverlay = false);
       return true;
@@ -544,6 +551,80 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
     } else {
       _addTag(filter);
     }
+  }
+
+  void _enterMergeMode([String? initialTag]) {
+    setState(() {
+      _mergeMode = true;
+      if (initialTag != null) {
+        _selectedMergeTags.add(initialTag);
+      }
+    });
+  }
+
+  void _exitMergeMode() {
+    setState(() {
+      _mergeMode = false;
+      _selectedMergeTags.clear();
+    });
+  }
+
+  void _toggleMergeTag(String tag) {
+    setState(() {
+      if (!_selectedMergeTags.remove(tag)) {
+        _selectedMergeTags.add(tag);
+      }
+    });
+  }
+
+  void _onPoolTagLongPress(String tag) {
+    HapticFeedback.selectionClick();
+    _enterMergeMode(tag);
+  }
+
+  Future<void> _confirmMergeTags() async {
+    final source = context.read<CollectionSource?>();
+    if (source == null || _selectedMergeTags.length < 2) return;
+
+    _dismissKeyboard();
+    final selectedSnapshot = Set<String>.of(_selectedMergeTags);
+    final result = await showAndExecuteMergeTags(
+      context,
+      source: source,
+      selectedTags: selectedSnapshot,
+      showApplyToCurrent: true,
+    );
+    if (result == null || !mounted) return;
+
+    final targetFilter = TagFilter(result.targetTag);
+    final tagsToReplace = selectedSnapshot.where((t) => t != result.targetTag).toSet();
+
+    // Sync baseline with effective entry tags after library-wide merge
+    _baselineTags = Set<String>.of(widget.saveQueue.getEffectiveTags(widget.entry));
+
+    final hadReplacedInDraft = _draftFilters.any((f) => f is TagFilter && tagsToReplace.contains(f.tag));
+    if (hadReplacedInDraft) {
+      _draftFilters.removeWhere((f) => f is TagFilter && tagsToReplace.contains(f.tag));
+      _draftFilters.add(targetFilter);
+    }
+    _userAddedFilters.removeWhere((f) => f is TagFilter && tagsToReplace.contains(f.tag));
+
+    if (result.applyToCurrent) {
+      if (!_draftFilters.contains(targetFilter)) {
+        _draftFilters.add(targetFilter);
+      }
+      if (!_userAddedFilters.contains(targetFilter)) {
+        _userAddedFilters.add(targetFilter);
+      }
+    }
+    _committedCurrentEntry = !_isModified;
+    _cachedFittingKey = null;
+
+    setState(() {
+      _topTags = source.topTagFilters;
+      _mergeMode = false;
+      _selectedMergeTags.clear();
+    });
   }
 
   void _applyLastAddedTags() {
@@ -1246,6 +1327,15 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
 
           Divider(height: 1, color: palette.divider),
 
+          if (_mergeMode)
+            MergeTagsSelectionBar(
+              selectedTags: _selectedMergeTags,
+              onRemoveTag: _toggleMergeTag,
+              onCancel: _exitMergeMode,
+              onConfirm: _confirmMergeTags,
+              compact: true,
+            ),
+
           // Scrollable Top Tags & Recent Pool (compact chips & smaller text)
           AnimatedContainer(
             duration: ADurations.tagEditorTransition,
@@ -1321,6 +1411,10 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
         final isExpanded = forceExpanded || _topTagsExpanded || !hasOverflow;
         final visibleFilters = isExpanded ? filters : filters.take(twoRowCount).toList();
 
+        final canMerge = context.read<CollectionSource?>() != null;
+        final highlightMerge = filters.length >= 2;
+        final primary = Theme.of(context).colorScheme.primary;
+
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1331,7 +1425,42 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
                   style: TextStyle(fontSize: _tagSize.sectionFontSize, fontWeight: FontWeight.w600, color: palette.fgSecondary),
                 ),
                 const Spacer(),
-                if (hasOverflow && !forceExpanded)
+                if (canMerge && !_mergeMode)
+                  InkWell(
+                    onTap: _enterMergeMode,
+                    borderRadius: const BorderRadius.all(Radius.circular(10)),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: highlightMerge ? primary.withValues(alpha: 0.16) : Colors.transparent,
+                        borderRadius: const BorderRadius.all(Radius.circular(10)),
+                        border: Border.all(
+                          color: highlightMerge ? primary.withValues(alpha: 0.5) : palette.pillBorder,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            AIcons.merge,
+                            size: 12.5,
+                            color: highlightMerge ? primary : palette.fgSecondary,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            context.l10n.mergeTagsActionLabel,
+                            style: TextStyle(
+                              fontSize: _tagSize.sectionFontSize,
+                              fontWeight: FontWeight.w500,
+                              color: highlightMerge ? primary : palette.fgSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (hasOverflow && !forceExpanded) ...[
+                  const SizedBox(width: 4),
                   InkWell(
                     onTap: () => setState(() => _topTagsExpanded = !_topTagsExpanded),
                     borderRadius: const BorderRadius.all(Radius.circular(10)),
@@ -1344,6 +1473,7 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
                       ),
                     ),
                   ),
+                ],
               ],
             ),
             const SizedBox(height: 5),
@@ -1414,26 +1544,40 @@ class ImmersiveTaggingOverlayState extends State<ImmersiveTaggingOverlay> with F
   }
 
   Widget _buildTagWrap(List<CollectionFilter> filters, _ImmersivePalette palette) {
+    final canMerge = context.read<CollectionSource?>() != null;
+    final primary = Theme.of(context).colorScheme.primary;
     return Wrap(
       spacing: _tagSize.spacing,
       runSpacing: _tagSize.spacing,
       children: filters.map((filter) {
-        final selected = _draftFilters.contains(filter);
+        final selectedInDraft = _draftFilters.contains(filter);
+        final isTagFilter = filter is TagFilter;
+        final isMergeSelected = _mergeMode && isTagFilter && _selectedMergeTags.contains(filter.tag);
         return Opacity(
-          opacity: selected ? 0.48 : 1.0,
+          opacity: (!_mergeMode && selectedInDraft) ? 0.48 : 1.0,
           child: _ImmersiveTagChip(
             key: Key('imm-pool-${filter.key}'),
             filter: filter,
             fontSize: _tagSize.poolFontSize,
             horizontalPadding: _tagSize.poolHPad,
             verticalPadding: _tagSize.poolVPad,
-            borderWidth: _tagSize.poolBorderWidth,
+            borderWidth: isMergeSelected ? _tagSize.poolBorderWidth + 0.5 : _tagSize.poolBorderWidth,
             removeIconSize: _tagSize.removeIconSize,
-            background: selected ? palette.poolChipSelectedFill : palette.poolChipFill,
+            background: isMergeSelected
+                ? primary.withValues(alpha: 0.25)
+                : (selectedInDraft ? palette.poolChipSelectedFill : palette.poolChipFill),
             textColor: palette.fgPrimary,
             removeIconColor: palette.fgSecondary,
             showRemoveIcon: false,
-            onTap: () => _togglePoolTag(filter),
+            mergeSelected: _mergeMode && isTagFilter ? isMergeSelected : null,
+            onTap: () {
+              if (_mergeMode && isTagFilter) {
+                _toggleMergeTag(filter.tag);
+              } else {
+                _togglePoolTag(filter);
+              }
+            },
+            onLongPress: canMerge && isTagFilter ? () => _onPoolTagLongPress(filter.tag) : null,
           ),
         );
       }).toList(),
@@ -1629,7 +1773,9 @@ class _ImmersiveTagChip extends StatefulWidget {
   final Color textColor;
   final Color removeIconColor;
   final bool showRemoveIcon;
+  final bool? mergeSelected;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   const new({
     super.key,
@@ -1643,7 +1789,9 @@ class _ImmersiveTagChip extends StatefulWidget {
     required this.textColor,
     required this.removeIconColor,
     required this.showRemoveIcon,
+    this.mergeSelected,
     required this.onTap,
+    this.onLongPress,
   });
 
   @override
@@ -1675,7 +1823,8 @@ class _ImmersiveTagChipState extends State<_ImmersiveTagChip> {
     return FutureBuilder<Color>(
       future: _colorFuture,
       builder: (context, snapshot) {
-        final outlineColor = snapshot.data ?? fallbackColor;
+        final primary = Theme.of(context).colorScheme.primary;
+        final outlineColor = widget.mergeSelected == true ? primary : (snapshot.data ?? fallbackColor);
         return Material(
           color: widget.background,
           shape: StadiumBorder(
@@ -1684,6 +1833,7 @@ class _ImmersiveTagChipState extends State<_ImmersiveTagChip> {
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: widget.onTap,
+            onLongPress: widget.onLongPress,
             child: Padding(
               padding: EdgeInsets.symmetric(
                 horizontal: widget.horizontalPadding,
@@ -1692,6 +1842,14 @@ class _ImmersiveTagChipState extends State<_ImmersiveTagChip> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (widget.mergeSelected != null) ...[
+                    Icon(
+                      widget.mergeSelected! ? AIcons.selected : AIcons.unselected,
+                      size: widget.removeIconSize,
+                      color: widget.mergeSelected! ? primary : widget.removeIconColor,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
                   Flexible(
                     child: Text(
                       label,

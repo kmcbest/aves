@@ -14,6 +14,8 @@ class const TitledExpandableFilterRow({
   required final List<CollectionFilter> filters,
   required final ValueNotifier<String?> expandedNotifier,
   final bool showGenericIcon = true,
+  final Widget? Function(CollectionFilter)? leadingBuilder,
+  final Widget? headerAction,
   final HeroType Function(CollectionFilter filter)? heroTypeBuilder,
   required final AFilterCallback onTap,
   required final OffsetFilterCallback? onLongPress,
@@ -55,6 +57,7 @@ class const TitledExpandableFilterRow({
           children: [
             header,
             const Spacer(),
+            ?headerAction,
             IconButton(
               icon: Icon(isExpanded ? AIcons.collapse : AIcons.expand),
               onPressed: toggle,
@@ -73,6 +76,7 @@ class const TitledExpandableFilterRow({
           filters: filters,
           isExpanded: isExpanded,
           showGenericIcon: showGenericIcon,
+          leadingBuilder: leadingBuilder,
           heroTypeBuilder: heroTypeBuilder,
           onTap: onTap,
           onLongPress: onLongPress,

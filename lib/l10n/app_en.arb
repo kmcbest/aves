@@ -1167,5 +1167,45 @@
         "type": "String"
       }
     }
+  },
+  "mergeTagsActionLabel": "Merge",
+  "mergeTagsTooltip": "Merge tags",
+  "mergeTagsDialogTitle": "Merge {count} tags",
+  "@mergeTagsDialogTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mergeTagsDialogMessage": "Choose which tag to keep, or enter a new tag name.",
+  "mergeTagsDialogRecommendedHelper": "Recommended · fewest edits",
+  "mergeTagsDialogCustomOption": "Use new tag name…",
+  "mergeTagsDialogCustomFieldLabel": "New tag name",
+  "mergeTagsDialogExistingTargetHelper": "Will also merge into existing tag ({count} items)",
+  "@mergeTagsDialogExistingTargetHelper": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mergeTagsDialogImpactSummary": "{count, plural, =0{No items need to be modified} =1{1 item will be modified} other{{count} items will be modified}}",
+  "@mergeTagsDialogImpactSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mergeTagsDialogApplyToCurrent": "Also tag current item(s)",
+  "mergeTagsSelectionHint": "Tap 2 or more tags to merge",
+  "mergeTagsSelectedCount": "{count, plural, =1{1 selected · pick 1 more} other{{count} selected to merge}}",
+  "@mergeTagsSelectedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   }
 }

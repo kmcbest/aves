@@ -762,5 +762,17 @@
     "stitchOrder": "排序",
     "stitchReverse": "反转顺序",
     "stitchSave": "保存",
-    "stitchSaveTo": "保存至: {album}"
+    "stitchSaveTo": "保存至: {album}",
+    "mergeTagsActionLabel": "合并",
+    "mergeTagsTooltip": "合并标签",
+    "mergeTagsDialogTitle": "合并 {count} 个标签",
+    "mergeTagsDialogMessage": "选择要保留的标签，或输入一个新的统一标签名。",
+    "mergeTagsDialogRecommendedHelper": "推荐保留 · 需修改图片最少",
+    "mergeTagsDialogCustomOption": "使用新标签名…",
+    "mergeTagsDialogCustomFieldLabel": "新标签名",
+    "mergeTagsDialogExistingTargetHelper": "将同时并入已有标签（{count} 项）",
+    "mergeTagsDialogImpactSummary": "{count, plural, =0{无需修改任何图片} other{预计修改 {count} 张图片}}",
+    "mergeTagsDialogApplyToCurrent": "同时为当前图片打上目标标签",
+    "mergeTagsSelectionHint": "点选 2 个及以上标签进行合并",
+    "mergeTagsSelectedCount": "{count, plural, =1{已选 1 项，再选 1 个即可合并} other{已选 {count} 个标签待合并}}"
 }
